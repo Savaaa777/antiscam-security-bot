@@ -1,0 +1,77 @@
+version: '3.8'
+
+services:
+  # База даних PostgreSQL
+  postgres:
+    image: postgres:16-alpine
+    container_name: antifraud-bot-postgres-1
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: antifraud
+    ports:
+      - "5432:5432"  # Відкриваємо доступ для Windows
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Керування чергами Redis
+  redis:
+    image: redis:7-alpine
+    container_name: antifraud-bot-redis-1
+    restart: always
+    ports:
+      - "6379:6379"  # Відкриваємо доступ для Windows
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Основний бот
+  bot:
+    build: .
+    container_name: antifraud-bot-bot-1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/antifraud
+      - REDIS_URL=redis://redis:6379/0
+    restart: always
+
+  # API сервіс (Uvicorn)
+  api:
+    build: .
+    container_name: antifraud-bot-api-1
+    command: uvicorn api.app:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Моніторинг (Prometheus)
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: antifraud-bot-prometheus-1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+
+  # Візуалізація (Grafana)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: antifraud-bot-grafana-1
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
